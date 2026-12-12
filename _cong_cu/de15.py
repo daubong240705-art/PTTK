@@ -148,7 +148,7 @@ spec = dict(
     deploy_para="Tầng trình diễn: trình duyệt của khách hàng và NV quản lí; tầng nghiệp vụ: máy chủ ứng dụng Java EE "
                 "(Web container chứa các trang giao diện, EJB container chứa DAO và thực thể); tầng dữ liệu: máy chủ "
                 "MySQL, kết nối qua JDBC.",
-    sizes={"h2": 12},
+    sizes={"h2": 12, "h4": 15, "h5": 8, "h6": 17},
 )
 out = write_exam(ROOT, spec)
 print(out, to_pdf(out))

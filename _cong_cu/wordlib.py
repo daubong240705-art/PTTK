@@ -1,6 +1,8 @@
 """Dựng file Word bài làm rút gọn (Câu 1, 2, 3, 5) từ một spec. Dùng: from wordlib import write_exam."""
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 
 from docx import Document
@@ -205,6 +207,7 @@ def write_exam(root, s):
     _new()
     sz = {"h1": 13, "h2": 20, "h3": 12, "h4": 19, "h5": 14, "h6": 20, "h7": 9.5, "h8": 10}
     sz.update(s.get("sizes", {}))
+    sz.update(json.loads(os.environ.get("PTTK_SIZES", "{}")))  # thử cỡ hình từ ngoài
     para("BÀI KIỂM TRA – PHÂN TÍCH VÀ THIẾT KẾ HỆ THỐNG THÔNG TIN (INT1342)", bold=True, align="center", size=14,
          after=2)
     para(f"Đề số {s['de']} – {s['title']}", italic=True, align="center", size=13)

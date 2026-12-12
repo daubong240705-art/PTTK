@@ -4,7 +4,9 @@ Mỗi đề chỉ khai báo dữ liệu (lớp, form, DAO, thông điệp) rồi
 """
 from __future__ import annotations
 
+import itertools
 import math
+import re
 from pathlib import Path
 
 from extra import actor_c, component, link, msgs, node, obj, package, rect_point
@@ -189,12 +191,74 @@ def comm(path, title, actor_name, forms, daos, amsgs, fmsgs, dmsgs, note=None, a
 
 
 # =========================================================================== 3b. lớp thiết kế cho một ca sử dụng
+DEFAULT_USER = ["-id: int", "-fullName: String", "-position: String"]
+
+
+class _Ports:
+    """Cấp các điểm nối cách nhau trên một cạnh của hộp."""
+
+    def __init__(self, box, lo=22, hi=15, gap=20):
+        self.lo, self.hi, self.gap, self.used = box[1] + lo, box[3] - hi, gap, []
+
+    def take(self, want):
+        want = min(max(want, self.lo), self.hi)
+        cands = sorted(range(int(self.lo), int(self.hi) + 1, 2), key=lambda y: abs(y - want))
+        for y in cands:
+            if all(abs(y - u) >= self.gap for u in self.used):
+                self.used.append(y)
+                return y
+        self.used.append(want)
+        return want
+
+    def free(self, y):
+        return self.lo <= y <= self.hi and all(abs(y - u) >= self.gap for u in self.used)
+
+
+def _type_of(attr):
+    m = re.match(r"^-\w+: (\w+)(\[\])?$", attr.strip())
+    return m.group(1) if m else None
+
+
 def design_uc(path, forms, daos, ents=(), ent_rels=(), form_links=None, note=None, form_ent=(),
-              X=(70, 650, 1230), W=470, gap=90, dao_base=True, extra_dao_links=()):
+              X=(60, 650, 1230), W=470, gap=90, dao_base=True, extra_dao_links=(), dao_ent=None, auto_user=True):
     """forms: [(key, Name, attrs, methods)]; daos: [(key, Name, methods, form_key)];
-    ents: [(key, Name, attrs)]; ent_rels: [(container, part)] (thoi rỗng ở container);
-    form_links: [(a, b)] mặc định nối tuần tự; form_ent: [(form, ent)] form chứa thực thể (thoi rỗng ở form)."""
-    c = Canvas(1800, 3000)
+    ents: [(key, Name, attrs)]; ent_rels: [(container, part[, "gen"])] (thoi rỗng ở container);
+    form_links: [(a, b)] mặc định nối tuần tự.
+
+    Theo slide Chương 7: form có thuộc tính kiểu thực thể thì kết tập tới thực thể (thoi rỗng ở form),
+    DAO nối liên kết thường tới thực thể nó xử lý. Hai loại này được suy tự động từ thuộc tính form
+    và tên/kiểu trả về của DAO; form_ent, dao_ent bổ sung tay. auto_user: form nhận u: User thì có -user: User."""
+    forms = [list(f) for f in forms]
+    ents = [list(e) for e in ents]
+    if auto_user:
+        for f in forms:
+            if any("u: User" in m for m in f[3]) and not any(_type_of(a) == "User" for a in f[2]):
+                f[2] = ["-user: User", *f[2]]
+    names = {e[1]: e[0] for e in ents}
+    if "User" not in names and any(_type_of(a) == "User" for f in forms for a in f[2]):
+        ents.append(["__user", "User", DEFAULT_USER])
+        names["User"] = "__user"
+    fe = list(form_ent)
+    for key, name, attrs, methods in forms:
+        for a in attrs:
+            t = _type_of(a)
+            if t in names and (key, names[t]) not in fe:
+                fe.append((key, names[t]))
+    if dao_ent is None:
+        de = []
+        for dk, dn, dm, fk in daos:
+            base = dn[:-3] if dn.endswith("DAO") else dn
+            if base in names:
+                de.append((dk, names[base]))
+                continue
+            for t in re.findall(r"\):\s*(\w+)", " ".join(dm)):
+                if t in names:
+                    de.append((dk, names[t]))
+                    break
+    else:
+        de = list(dao_ent)
+
+    c = Canvas(1800, 3200)
     F, D, E = {}, {}, {}
     y = 20
     dao_bottom = 0
@@ -207,38 +271,120 @@ def design_uc(path, forms, daos, ents=(), ent_rels=(), form_links=None, note=Non
                 dy = D[dk][3] + 40
                 dao_bottom = D[dk][3]
         y = max(F[key][3], dao_bottom) + gap
-    # thực thể ở cột trái
-    ey = 20
-    for key, name, attrs in ents:
-        E[key] = class_box(c, X[0], ey, name, attrs, [], width=W)
-        ey = E[key][3] + 70
+    # đường DAO — thực thể: ra cạnh trên/dưới DAO tới khoảng trống giữa hai form (hành lang)
+    base_top = max(b[3] for b in D.values()) + 60 if D else 10 ** 6
+    col = [*D.values()]
+    fb = sorted(F.values(), key=lambda b: b[1])
+    corridors = [(fb[i][3] + fb[i + 1][1]) / 2 for i in range(len(fb) - 1)] + [fb[-1][3] + 45]
+
+    def clear(y0, y1, own):
+        lo, hi = min(y0, y1), max(y0, y1)
+        if hi > base_top - 10:
+            return False
+        return all(b is own or b[3] + 8 < lo or b[1] - 8 > hi for b in col)
+
+    plan, used_c = {}, {}
+    for dk, e in de:
+        Db = D[dk]
+        best = None
+        for yc in corridors:
+            edge_y = Db[1] if yc < Db[1] else Db[3]
+            if Db[1] <= yc <= Db[3] or not clear(yc, edge_y, Db):
+                continue
+            sc = abs(yc - edge_y) + 60 * used_c.get(yc, 0)
+            if best is None or sc < best[0]:
+                best = (sc, yc, edge_y)
+        if best:
+            _, yc0, edge_y = best
+            k = used_c.get(yc0, 0)
+            used_c[yc0] = k + 1
+            plan[dk] = (yc0 + (0, 16, -16, 32)[k % 4], edge_y)
+    for yc0, n in used_c.items():          # hai đường chung một hành lang thì tách ±16
+        if n >= 2:
+            for dk, (yc, ey_) in list(plan.items()):
+                if yc == yc0:
+                    plan[dk] = (yc0 - 16, ey_)
+    # xếp cột thực thể theo hành lang của DAO tương ứng để đường đi thẳng
+    want = {}
+    for dk, e in de:
+        if dk in plan and e not in want:
+            want[e] = plan[dk][0]
+    holders = {}
+    for f, e in fe:
+        holders.setdefault(e, []).append(F[f][1] + 40)
+    order = {k: i for i, (k, *_) in enumerate(ents)}
+
+    def key_of(e, depth=0):
+        if e in want:
+            return want[e]
+        if e in holders:
+            return min(holders[e])
+        for a, b, *_ in ent_rels:
+            o = b if a == e else a if b == e else None
+            if o is not None and o in want and depth == 0:
+                return key_of(o, 1) + 1
+        if e in holders:
+            return min(holders[e])
+        return 10 ** 5 + order[e]
+
+    scratch = Canvas(800, 1600)
+    heights = {k: class_box(scratch, 0, 0, n, a, [], width=W)[3] for k, n, a in ents}
+    def simulate(seq):
+        ey, tops = 20, {}
+        for key, *_ in seq:
+            tops[key] = max(ey, (want[key] - 45) if key in want else ey)
+            ey = tops[key] + heights[key] + 70
+        idx = {k: i for i, (k, *_) in enumerate(seq)}
+        gut = sum(1 for a, b, *_ in ent_rels if abs(idx[a] - idx[b]) != 1)
+        miss = sum(1 for k, v in want.items() if not (tops[k] + 25 <= v <= tops[k] + heights[k] - 18))
+        return 2 * gut + 2 * miss + ey / 200, tops
+
+    cands = [list(ents), sorted(ents, key=lambda t: (key_of(t[0]), order[t[0]]))]
+    if "User" in names:                      # biến thể: User lên đầu, còn lại giữ thứ tự gốc
+        u = names["User"]
+        cands.append([t for t in ents if t[0] == u] + [t for t in ents if t[0] != u])
+    best = min(cands, key=lambda q: simulate(q)[0])
+    tops = simulate(best)[1]
+    for key, name, attrs in best:
+        E[key] = class_box(c, X[0], tops[key], name, attrs, [], width=W)
+    ents = best
+    PF = {k: _Ports(b) for k, b in F.items()}     # cạnh trái form
+    PD = {k: _Ports(b) for k, b in D.items()}     # cạnh trái DAO
+    PE = {k: _Ports(b) for k, b in E.items()}     # cạnh phải thực thể
+    ymax = max(b[3] for b in [*F.values(), *D.values(), *E.values()])
+
     # form -> form
     keys = [k for k, *_ in forms]
     links = form_links if form_links is not None else list(zip(keys, keys[1:]))
     for a, b in links:
         edge(c, F[a], "bottom", F[b], "top", "assoc")
+
     # form -> DAO
-    for dk, dn, dm, fk in daos:
-        A, Bb = F[fk], D[dk]
+    def to_dao(A, Bb, dk, extra=False):
         lo, hi = max(A[1] + 30, Bb[1] + 20), min(A[3] - 15, Bb[3] - 15)
         if lo <= hi:
             yy = (lo + hi) / 2
+            if extra:
+                yy = PD[dk].take(yy)
+            else:
+                PD[dk].used.append(yy)
             edge(c, A, "right", Bb, "left", "assoc", ta=(yy - A[1]) / (A[3] - A[1]), tb=(yy - Bb[1]) / (Bb[3] - Bb[1]))
-        else:
+        elif not extra:
             yy = min(max(mid(Bb), A[1] + 30), A[3] - 15)
+            PD[dk].used.append(mid(Bb))
             edge(c, A, "right", Bb, "left", "assoc", ta=(yy - A[1]) / (A[3] - A[1]))
-    for fk, dk in extra_dao_links:
-        A, Bb = F[fk], D[dk]
-        lo, hi = max(A[1] + 30, Bb[1] + 20), min(A[3] - 15, Bb[3] - 15)
-        if lo <= hi:
-            yy = (lo + hi) / 2
-            edge(c, A, "right", Bb, "left", "assoc", ta=(yy - A[1]) / (A[3] - A[1]), tb=(yy - Bb[1]) / (Bb[3] - Bb[1]))
         else:
             ya = A[1] + 30 if mid(Bb) < A[1] else A[3] - 20
             yb = Bb[3] - 20 if mid(Bb) < A[1] else Bb[1] + 20
+            PD[dk].used.append(yb)
             edge(c, A, "right", Bb, "left", "assoc", ta=(ya - A[1]) / (A[3] - A[1]), tb=(yb - Bb[1]) / (Bb[3] - Bb[1]))
+
+    for dk, dn, dm, fk in daos:
+        to_dao(F[fk], D[dk], dk)
+    for fk, dk in extra_dao_links:
+        to_dao(F[fk], D[dk], dk, extra=True)
+
     # DAO cha + cây kế thừa
-    bottom_all = max([b[3] for b in list(F.values()) + list(D.values()) + list(E.values())])
     if dao_base and D:
         base = class_box(c, X[2], max(b[3] for b in D.values()) + 60, "DAO", ["#con: Connection"], ["+DAO()"], width=W)
         bus = X[2] + W + 32
@@ -249,8 +395,9 @@ def design_uc(path, forms, daos, ents=(), ent_rels=(), form_links=None, note=Non
         c.line([(bus, min(ys)), (bus, mid(base))], width=3)
         c.line([(bus, mid(base)), (base[2], mid(base))], width=3)
         c.head((bus, mid(base)), (base[2], mid(base)), "triangle")
-        bottom_all = max(bottom_all, base[3])
-    # thực thể: kết tập
+        ymax = max(ymax, base[3])
+
+    # thực thể: kết tập / kế thừa giữa các thực thể (máng bên trái)
     ek = [k for k, *_ in ents]
     g = 0
     for a, b, *kk in ent_rels:
@@ -262,21 +409,77 @@ def design_uc(path, forms, daos, ents=(), ent_rels=(), form_links=None, note=Non
             else:
                 edge(c, A, "top", Bb, "bottom", kind)
         else:
-            gx = X[0] - 22 - 20 * g
+            gx = X[0] - 14 - 12 * g
             ya, yb = A[3] - 30 - 45 * g, Bb[1] + 45
             g += 1
             edge(c, A, "left", Bb, "left", kind, via=[(gx, ya), (gx, yb)],
                  ta=(ya - A[1]) / (A[3] - A[1]), tb=(yb - Bb[1]) / (Bb[3] - Bb[1]))
-    for f, e in form_ent:
-        A, Bb = F[f], E[e]
-        lo, hi = max(A[1], Bb[1]) + 30, min(A[3], Bb[3]) - 20
-        yy = (lo + hi) / 2 if lo < hi else None
-        if yy is not None:
-            edge(c, A, "left", Bb, "right", "agg", ta=(yy - A[1]) / (A[3] - A[1]), tb=(yy - Bb[1]) / (Bb[3] - Bb[1]))
+
+    # làn dọc trong khe trái (giữa cột thực thể và cột form), khe phải (giữa form và DAO)
+    left_lanes = itertools.cycle([X[1] - 50 - 12 * i for i in range(6)])
+    right_lanes = itertools.cycle([X[1] + W + 30, X[1] + W + 18, X[1] + W + 42, X[1] + W + 8])
+    ex = X[0] + W  # cạnh phải cột thực thể
+
+    def want_on(box, other):
+        if mid(other) < box[1]:
+            return box[1] + 30
+        if mid(other) > box[3]:
+            return box[3] - 20
+        return (max(box[1], other[1]) + min(box[3], other[3])) / 2
+
+    # form ◇— thực thể (dạng đích chung: các form cùng giữ một thực thể đi chung một làn)
+    by_ent = {}
+    for f, e in fe:
+        by_ent.setdefault(e, []).append(f)
+    for e, fl in by_ent.items():
+        Eb = E[e]
+        if len(fl) == 1:
+            A = F[fl[0]]
+            lo, hi = max(A[1], Eb[1]) + 25, min(A[3], Eb[3]) - 18
+            yy = (lo + hi) / 2
+            if lo <= hi and PF[fl[0]].free(yy) and PE[e].free(yy):
+                PF[fl[0]].used.append(yy)
+                PE[e].used.append(yy)
+                c.line([(A[0], yy), (ex, yy)], width=3)
+                c.head((ex, yy), (A[0], yy), "diamond")
+                continue
+        x = next(left_lanes)
+        ys = []
+        for f in fl:
+            yf = PF[f].take(want_on(F[f], Eb))
+            c.line([(F[f][0], yf), (x, yf)], width=3)
+            c.head((x, yf), (F[f][0], yf), "diamond")
+            ys.append(yf)
+        ye = PE[e].take(sum(ys) / len(ys))
+        c.line([(x, min(ys + [ye])), (x, max(ys + [ye]))], width=3)
+        c.line([(x, ye), (ex, ye)], width=3)
+
+    # DAO — thực thể (liên kết thường)
+    exits = {}
+    for dk, e in de:
+        Db, Eb = D[dk], E[e]
+        if dk in plan:
+            yc, edge_y = plan[dk]
+            xe = Db[0] + 40 + 26 * exits.get(dk, 0)
+            exits[dk] = exits.get(dk, 0) + 1
+            pts = [(xe, edge_y), (xe, yc)]
+        else:                                  # dự phòng: ra cạnh trái, đi làn khe phải
+            yd = PD[dk].take(Db[3] - 18)
+            yc = min(corridors, key=lambda v: abs(v - yd))
+            xr = next(right_lanes)
+            pts = [(Db[0], yd), (xr, yd), (xr, yc)]
+        if PE[e].free(yc):
+            PE[e].used.append(yc)
+            pts.append((ex, yc))
         else:
-            edge(c, A, "left", Bb, "right", "agg")
+            xl = next(left_lanes)
+            ye = PE[e].take(yc)
+            pts += [(xl, yc), (xl, ye), (ex, ye)]
+        c.line(pts, width=3)
+        ymax = max(ymax, yc + 10)
+
     if note:
-        c.text((20, bottom_all + 30), note, size=23, italic=True)
+        c.text((20, ymax + 30), note, size=23, italic=True)
     return c.save(path)
 
 
