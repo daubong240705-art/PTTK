@@ -1,0 +1,95 @@
+"""Biểu đồ giao tiếp cho ca sử dụng Nhận xe vào sửa (2 phần)."""
+from __future__ import annotations
+
+from extra import actor_c, link, msgs, obj
+from uml import Canvas
+
+
+def h_comm_nhanxe_a(OUT):
+    c = Canvas(1760, 1250)
+    c.text((20, 10), "sd Nhận xe vào sửa (phần 1: chọn khách hàng)", size=26, bold=True)
+    nv = actor_c(c, 120, 560, "NV bán hàng")
+    home = obj(c, 600, 160, ":SaleHomeFrm")
+    scus = obj(c, 600, 560, ":SearchCustomerFrm")
+    acus = obj(c, 600, 960, ":AddCustomerFrm")
+    cdao = obj(c, 1200, 560, ":CustomerDAO")
+    cus = obj(c, 1200, 960, ":Customer")
+    rcar = obj(c, 1450, 160, ":ReceiveCarFrm")
+
+    p = link(c, nv, home)
+    msgs(c, p, [("1: chọn menu Nhận xe", True)], t=0.45, off=(-30, -40))
+    p = link(c, nv, scus)
+    msgs(c, p, [("3: nhập tên KH, click Tìm", True), ("6: [đã có] chọn 1 khách hàng", True),
+                ("8: [chưa có] click Thêm mới", True)], t=0.5, off=(40, -66))
+    p = link(c, nv, acus)
+    msgs(c, p, [("10: nhập thông tin KH,\nclick Lưu", True)], t=0.5, off=(-40, 60))
+    p = link(c, home, scus)
+    msgs(c, p, [("2: SearchCustomerFrm(u)", True)], off=(160, 0))
+    p = link(c, scus, acus)
+    msgs(c, p, [("9: [chưa có]\nAddCustomerFrm(u)", True)], off=(140, 0))
+    p = link(c, scus, cdao)
+    msgs(c, p, [("4: searchCustomer(name)", True)], off=(0, -30))
+    p = link(c, cdao, cus)
+    msgs(c, p, [("5: Customer()", True)], off=(105, 0))
+    p = link(c, acus, cus)
+    msgs(c, p, [("11: Customer()", True)], off=(0, -30))
+    p = link(c, acus, cdao)
+    msgs(c, p, [("12: addCustomer(c)", True)], t=0.6, off=(85, 30))
+    p = link(c, scus, rcar)
+    msgs(c, p, [("7: [đã có] ReceiveCarFrm(u, c)", True)], t=0.5, off=(-60, -40))
+    # 13: đi vòng phía dưới và bên phải để không cắt các liên kết khác
+    p = link(c, acus, rcar, via=[(600, 1100), (1680, 1100), (1680, 160)])
+    msgs(c, p, [("13: ReceiveCarFrm(u, c)", True)], seg=1, t=0.5, off=(0, -26))
+    return c.save(OUT / "h3b-giao-tiep-nhan-xe-1.png")
+
+
+def h_comm_nhanxe_b(OUT):
+    c = Canvas(1760, 1480)
+    c.text((20, 10), "sd Nhận xe vào sửa (phần 2: chọn dịch vụ, phụ tùng, NV kỹ thuật)", size=26, bold=True)
+    nv = actor_c(c, 110, 660, "NV bán hàng")
+    rcar = obj(c, 560, 330, ":ReceiveCarFrm")
+    stech = obj(c, 560, 1010, ":SelectTechnicianFrm")
+    ro = obj(c, 560, 1350, ":RepairOrder")
+    sdao = obj(c, 1100, 120, ":ServiceDAO")
+    svc = obj(c, 1560, 120, ":Service")
+    pdao = obj(c, 1100, 330, ":SparePartDAO")
+    sp = obj(c, 1560, 330, ":SparePart")
+    us = obj(c, 1060, 620, ":UsedService")
+    usp = obj(c, 1530, 620, ":UsedSparePart")
+    tdao = obj(c, 1100, 1010, ":TechnicianDAO")
+    tech = obj(c, 1550, 1010, ":Technician")
+    rdao = obj(c, 1100, 1280, ":RepairOrderDAO")
+
+    p = link(c, nv, rcar)
+    msgs(c, p, [("14*: nhập tên DV/PT, click Tìm", True), ("19*: chọn DV/PT, nhập số lượng", True),
+                ("22: nhập biển số xe,\nclick Chọn NV kỹ thuật", True)], t=0.2, off=(120, -150))
+    p = link(c, nv, stech)
+    msgs(c, p, [("26: chọn NV kỹ thuật cho\ntừng dịch vụ, click Xác nhận", True),
+                ("30: thông báo thành công", False)], t=0.5, off=(-60, 110))
+    p = link(c, rcar, sdao)
+    msgs(c, p, [("15*: searchService(key)", True)], t=0.5, off=(-70, -34))
+    p = link(c, sdao, svc)
+    msgs(c, p, [("16*: Service()", True)], off=(0, -30))
+    p = link(c, rcar, pdao)
+    msgs(c, p, [("17*: searchSparePart(key)", True)], off=(0, -30))
+    p = link(c, pdao, sp)
+    msgs(c, p, [("18*: SparePart()", True)], off=(0, -30))
+    p = link(c, rcar, us)
+    msgs(c, p, [("20*: UsedService()", True)], t=0.6, off=(40, 30))
+    p = link(c, rcar, usp)
+    msgs(c, p, [("21*: UsedSparePart()", True)], t=0.72, off=(50, -32))
+    p = link(c, rcar, stech)
+    msgs(c, p, [("23: SelectTechnicianFrm(u, c,\ncar, dsDV, dsPT)", True)], t=0.47, off=(-195, 0))
+    p = link(c, stech, tdao)
+    msgs(c, p, [("24: getAllTechnician()", True)], off=(0, -30))
+    p = link(c, tdao, tech)
+    msgs(c, p, [("25: Technician()", True)], off=(0, -30))
+    p = link(c, stech, us)
+    msgs(c, p, [("27*: setTechnician(t)", True)], t=0.55, off=(95, 25))
+    p = link(c, stech, ro)
+    msgs(c, p, [("28: RepairOrder()", True)], off=(-130, 0))
+    p = link(c, stech, rdao)
+    msgs(c, p, [("29: addRepairOrder(o)", True)], t=0.55, off=(60, -40))
+    c.text((20, 1430), "Dấu * sau số thứ tự: thông điệp được lặp lại cho mỗi dịch vụ / phụ tùng khách yêu cầu.",
+           size=23, italic=True)
+    return c.save(OUT / "h3c-giao-tiep-nhan-xe-2.png")
